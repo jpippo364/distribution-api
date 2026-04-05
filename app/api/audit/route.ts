@@ -63,6 +63,16 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json(body, { status: 400, headers: rateLimitHeaders })
   }
 
+  // Valid timePreference values
+  const validTimePreferences = ['quick', 'compounding', 'both']
+  if (!validTimePreferences.includes(input.timePreference)) {
+    const body: ApiResponse<never> = {
+      success: false,
+      error: `timePreference must be one of: ${validTimePreferences.join(', ')}`,
+    }
+    return NextResponse.json(body, { status: 400, headers: rateLimitHeaders })
+  }
+
   // Score strategies
   try {
     const { strategies, recommended } = await scoreAudit(input)

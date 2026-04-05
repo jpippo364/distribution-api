@@ -1,13 +1,13 @@
 /**
  * In-memory IP-based rate limiter.
- * 20 calls per IP per 24-hour rolling window.
+ * 5 calls per IP per 24-hour rolling window.
  *
  * Note: In-memory means limits reset on cold starts/deployments.
  * Suitable for rate-limiting without external infrastructure.
  */
 
 // Advisory limit — resets on Vercel cold starts and redeployments
-const MAX_CALLS = 20
+const MAX_CALLS = 5
 const WINDOW_MS = 24 * 60 * 60 * 1000 // 24 hours
 
 interface RateLimitEntry {
