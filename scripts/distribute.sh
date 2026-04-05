@@ -15,7 +15,7 @@
 #
 # Output: Writes strategy files to PROJECT_DIR/distribution/
 #
-# Rate limit: 20 requests per 24 hours per IP.
+# Rate limit: 5 requests per 24 hours per IP.
 
 set -euo pipefail
 
@@ -236,7 +236,7 @@ fi
 echo "HTTP $HTTP_CODE"
 
 if [[ "$HTTP_CODE" == "429" ]]; then
-  echo "ERROR: Rate limit exceeded. Maximum 20 requests per 24 hours per IP."
+  echo "ERROR: Rate limit exceeded. Maximum 5 requests per 24 hours per IP."
   echo "Response: $RESPONSE"
   exit 1
 fi
@@ -297,8 +297,8 @@ if [[ "$HAS_JQ" == true ]]; then
   STRATEGIES=$(echo "$RESPONSE" | jq -r '.result.moduleFiles | keys[]')
 
   while IFS= read -r strategy; do
-    # Slugify: lowercase, spaces → hyphens
-    slug=$(echo "$strategy" | tr '[:upper:]' '[:lower:]' | sed 's/ /-/g' | sed 's/[^a-z0-9-]//g')
+    # Slugify: lowercase, strip +, spaces → hyphens, collapse double hyphens, strip leading/trailing
+    slug=$(echo "$strategy" | tr '[:upper:]' '[:lower:]' | sed 's/+//g' | sed 's/ /-/g' | sed 's/[^a-z0-9-]//g' | sed 's/--*/-/g' | sed 's/^-//;s/-$//')
     strategy_dir="$DIST_DIR/$slug"
 
     FILES=$(echo "$RESPONSE" | jq -r --arg s "$strategy" '.result.moduleFiles[$s] | keys[]')
@@ -323,8 +323,12 @@ data = json.load(sys.stdin)
 module_files = data.get('result', {}).get('moduleFiles', {})
 
 for strategy, files in module_files.items():
-    slug = strategy.lower().replace(' ', '-').replace('+', '').strip('-')
-    slug = ''.join(c for c in slug if c.isalnum() or c == '-')
+    import re
+    slug = strategy.lower().replace('+', ' ').strip()
+    slug = re.sub(r'\s+', '-', slug)
+    slug = re.sub(r'[^a-z0-9-]', '', slug)
+    slug = re.sub(r'-{2,}', '-', slug)
+    slug = slug.strip('-')
     strategy_dir = os.path.join(dist_dir, slug)
 
     for filepath, content in files.items():
