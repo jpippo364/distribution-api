@@ -44,7 +44,13 @@ description
 audience
   → Who uses this? Look for: "built for", "designed for", "target", persona language in README,
     pricing page copy, or testimonials. Infer from product type if not explicit.
-    Examples: "indie developers building SaaS tools", "B2B sales teams at SMBs", "crypto traders"
+
+    Concrete examples:
+    - CLI tool with npm publish → "developers who build and publish npm packages"
+    - Next.js SaaS with Stripe integration → "small business owners or teams paying for SaaS tools"
+    - Python data viz library → "data scientists and analysts working in Python"
+
+    Default fallback: If nothing specific is found, use "[product type] builders" — e.g. "CLI tool builders", "API service builders".
 
 budget
   → Ask the user if not obvious. Default: "zero" for open source or hobby projects.
@@ -67,6 +73,8 @@ channels
     - Product Hunt badge → "product-hunt"
     - GitHub repo (almost always present) → "github"
   If nothing distribution-specific exists: []
+
+  **Note:** Most software projects have at least `"github"` as a channel. An empty array `[]` is unusual — if you derive no channels, double-check that the project doesn't have a GitHub repo, README links, or any public presence before submitting `[]`.
 
 timePreference
   → Ask the user if unsure. Default: "both"
@@ -103,15 +111,13 @@ techStack (optional)
   Examples: "Next.js + Supabase", "FastAPI + PostgreSQL", "Electron + React", "Rust CLI"
 ```
 
-### Step 2.5: Save the request for retry
-
-Write the derived JSON to `distribution/audit-request.json` in the project root before calling the API. This lets the user (or you) retry manually if rate-limited:
-
-```bash
-curl -s -X POST https://distribution-api.vercel.app/api/audit \
-  -H "Content-Type: application/json" \
-  -d @distribution/audit-request.json
-```
+> **Note:** You can save the derived JSON to `distribution/audit-request.json` before calling the API.
+> This lets you (or the user) retry manually if rate-limited:
+> ```bash
+> curl -s -X POST https://distribution-api.vercel.app/api/audit \
+>   -H "Content-Type: application/json" \
+>   -d @distribution/audit-request.json
+> ```
 
 ### Step 3: Call the API
 
@@ -349,8 +355,20 @@ beyond a GitHub repo.
       }
     ],
     "recommended": [
-      { "strategy": "Free Tool Funnel", "total": 28, "..." : "..." },
-      { "strategy": "Programmatic SEO", "total": 23, "...": "..." }
+      {
+        "strategy": "Free Tool Funnel",
+        "module": "03-free-tool-funnel",
+        "scores": {
+          "product_type_fit": 5,
+          "audience_fit": 5,
+          "channel_overlap": 4,
+          "budget_viability": 5,
+          "technical_feasibility": 5,
+          "time_to_impact": 4
+        },
+        "total": 28,
+        "rationale": "SaaS with user data is ideal for a free tier conversion funnel. Support teams actively search for productivity tools — a free reply analyzer would capture high-intent traffic with immediate upgrade paths."
+      }
     ],
     "moduleFiles": {
       "Free Tool Funnel": {
@@ -394,7 +412,7 @@ handoffs, etc.). Returns scored opportunities and ready-to-use collaboration pla
     name: string
     description: string
     audience: string
-    channels?: string    // Existing distribution channels (comma-separated or array)
+    channels?: string    // Existing distribution channels as comma-separated string (e.g. "github,twitter")
     traffic?: string     // Traffic level: "0-1k", "1k-10k", "10k-100k", "100k+"
     stage?: string       // "pre-launch", "early", "growth", "mature"
     outputType?: string  // What the project produces: "leads", "content", "code", "data"
@@ -433,3 +451,71 @@ When building a CoalitionRequest from a project's codebase, derive the optional 
 - `"data"` — processes CSVs, JSON feeds, APIs, or database records
 
 See `src/lib/types.ts` for the full `CoalitionResponse` schema including `ScoredOpportunity`.
+
+### Coalition Workflow
+
+Follow these steps to run a coalition analysis on two projects.
+
+#### Step 1: Read both projects
+
+For each project (A and B), read the same files listed in Step 1 of the audit workflow above.
+Your goal: understand what each product does, who uses it, and how they might complement each other.
+
+#### Step 2: Build two ProjectBrief objects
+
+For each project, fill in the `ProjectBrief` fields using the derivation rules in the "Deriving Coalition Fields" section above:
+
+```json
+{
+  "name": "ProjectA",
+  "description": "What it does in 1-3 sentences.",
+  "audience": "Who uses it.",
+  "channels": "github,twitter",
+  "traffic": "1k-10k",
+  "stage": "early",
+  "outputType": "code",
+  "inputType": "users"
+}
+```
+
+#### Step 3: Call the API
+
+```bash
+curl -s -X POST https://distribution-api.vercel.app/api/coalition \
+  -H "Content-Type: application/json" \
+  -d '{
+    "projectA": { ...projectA brief... },
+    "projectB": { ...projectB brief... }
+  }'
+```
+
+#### Step 4: Parse the response
+
+Same envelope as audit — check `data.success`. If `false`, log `data.error` and stop.
+
+If `true`, the result has four fields:
+- `result.opportunities` — all scored cross-promotion opportunities
+- `result.topPlays` — highest-impact opportunities (act on these)
+- `result.headline` — one-line summary of the coalition potential
+- `result.moduleFiles` — implementation files for coalition strategies
+
+#### Step 5: Write module files
+
+Same file-writing procedure as audit Step 5. Create `distribution/{strategy-slug}/` directories and write files as-is.
+
+#### Step 6: Report summary
+
+```
+Coalition analysis complete.
+
+Headline: [result.headline]
+
+Top plays:
+  1. [type] (impact: [impactScore]/10, effort: [effort])
+     → [startHere]
+  2. ...
+
+Files written:
+  distribution/coalition-distribution/README.md
+  ...
+```
