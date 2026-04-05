@@ -8,41 +8,52 @@
 
 import type { AuditRequest, AuditStrategy, ScoredOpportunity, ProjectBrief } from './types.js'
 
-const ANTHROPIC_API_URL = 'https://api.anthropic.com/v1/messages'
-const MODEL = 'claude-sonnet-4-20250514'
+const GCP_PROJECT = process.env.VERTEX_PROJECT_ID ?? process.env.GOOGLE_CLOUD_PROJECT ?? 'clawdio-toolkit'
+const GCP_LOCATION = 'us-central1'
+const MODEL = 'gemini-2.5-flash'
 
-// ─── Shared Claude caller ─────────────────────────────────────────────────────
+// ─── Vertex AI Gemini client (lazy init) ─────────────────────────────────────
 
-export async function callClaude(prompt: string, maxTokens = 2048): Promise<string> {
-  const apiKey = process.env.ANTHROPIC_API_KEY
-  if (!apiKey) {
-    throw new Error('ANTHROPIC_API_KEY environment variable is not set')
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let modelInstance: any = null
+
+async function getVertexModel() {
+  const { VertexAI } = await import('@google-cloud/vertexai')
+
+  // On Vercel: inject service account JSON via env var
+  const credJson = process.env.GCP_SERVICE_ACCOUNT_JSON
+  if (credJson) {
+    const creds = JSON.parse(credJson)
+    const vertexAI = new VertexAI({
+      project: GCP_PROJECT,
+      location: GCP_LOCATION,
+      googleAuthOptions: { credentials: creds },
+    })
+    return vertexAI.getGenerativeModel({ model: MODEL })
   }
 
-  const response = await fetch(ANTHROPIC_API_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-    },
-    body: JSON.stringify({
-      model: MODEL,
-      max_tokens: maxTokens,
-      messages: [{ role: 'user', content: prompt }],
-    }),
+  // Local dev: uses GOOGLE_APPLICATION_CREDENTIALS from env
+  const vertexAI = new VertexAI({ project: GCP_PROJECT, location: GCP_LOCATION })
+  return vertexAI.getGenerativeModel({ model: MODEL })
+}
+
+// ─── Shared LLM caller (Gemini via Vertex AI) ───────────────────────────────
+
+export async function callGemini(prompt: string, maxTokens = 2048): Promise<string> {
+  if (!modelInstance) {
+    modelInstance = await getVertexModel()
+  }
+
+  const result = await modelInstance.generateContent({
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    generationConfig: { maxOutputTokens: maxTokens },
   })
 
-  if (!response.ok) {
-    const body = await response.text()
-    throw new Error(`Claude API error: ${response.status} ${body}`)
+  const text = result.response.candidates?.[0]?.content?.parts?.[0]?.text
+  if (!text) {
+    throw new Error('Gemini returned empty response')
   }
-
-  const data = (await response.json()) as { content: Array<{ text: string }> }
-  if (!data.content?.length || !('text' in data.content[0])) {
-    throw new Error('Claude returned empty or non-text response')
-  }
-  return data.content[0].text
+  return text
 }
 
 // ─── Audit Scoring ────────────────────────────────────────────────────────────
@@ -157,12 +168,21 @@ Respond ONLY with a valid JSON array of exactly 7 objects. No text outside the J
 The "total" field must equal the sum of all 6 scores.`
 }
 
+function extractJsonArray(raw: string): string {
+  // Strip markdown code fences
+  let cleaned = raw.replace(/```(?:json)?\s*/g, '').replace(/```\s*/g, '')
+  // Use lazy match to get first complete JSON array
+  const jsonMatch = cleaned.match(/\[[\s\S]*?\n\]/)
+  if (jsonMatch) return jsonMatch[0]
+  // Fallback: greedy match
+  const greedyMatch = cleaned.match(/\[[\s\S]*\]/)
+  if (greedyMatch) return greedyMatch[0]
+  throw new Error('No JSON array found in LLM response')
+}
+
 export function parseAuditScores(raw: string): AuditStrategy[] {
-  const jsonMatch = raw.match(/\[[\s\S]*\]/)
-  if (!jsonMatch) {
-    throw new Error('Claude did not return a JSON array for audit scores')
-  }
-  const parsed = JSON.parse(jsonMatch[0]) as AuditStrategy[]
+  const jsonStr = extractJsonArray(raw)
+  const parsed = JSON.parse(jsonStr) as AuditStrategy[]
   if (!Array.isArray(parsed) || parsed.length === 0) {
     throw new Error('Parsed audit result is not a non-empty array')
   }
@@ -174,7 +194,7 @@ export async function scoreAudit(
   input: AuditRequest
 ): Promise<{ strategies: AuditStrategy[]; recommended: AuditStrategy[] }> {
   const prompt = buildAuditPrompt(input)
-  const raw = await callClaude(prompt, 3000)
+  const raw = await callGemini(prompt, 3000)
   const strategies = parseAuditScores(raw)
 
   // Top 2-3: include 3rd if within 3 points of 2nd
@@ -285,13 +305,10 @@ export async function scoreCoalition(
   projectB: ProjectBrief
 ): Promise<{ opportunities: ScoredOpportunity[]; topPlays: ScoredOpportunity[]; headline: string }> {
   const scoringPrompt = buildCoalitionPrompt(projectA, projectB)
-  const rawResponse = await callClaude(scoringPrompt, 2048)
+  const rawResponse = await callGemini(scoringPrompt, 2048)
 
-  const jsonMatch = rawResponse.match(/\[[\s\S]*\]/)
-  if (!jsonMatch) {
-    throw new Error('Claude did not return a JSON array for coalition scores')
-  }
-  const rawScores = JSON.parse(jsonMatch[0]) as RawOpportunityScore[]
+  const jsonStr = extractJsonArray(rawResponse)
+  const rawScores = JSON.parse(jsonStr) as RawOpportunityScore[]
   if (!Array.isArray(rawScores) || rawScores.length === 0) {
     throw new Error('Parsed coalition result is not a non-empty array')
   }
@@ -316,7 +333,7 @@ export async function scoreCoalition(
     type: topViable?.type ?? sorted[0].type,
     startHere: topViable?.startHere ?? sorted[0].startHere,
   })
-  const headline = (await callClaude(headlinePrompt, 200)).trim()
+  const headline = (await callGemini(headlinePrompt, 200)).trim()
 
   return { opportunities, topPlays, headline }
 }
