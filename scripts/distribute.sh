@@ -6,8 +6,12 @@
 #
 # PROJECT_DIR defaults to the current working directory.
 #
+# Docs:    https://github.com/jpippo364/distribution-api/blob/master/AGENT.md
+# API:     https://distribution-api.vercel.app
+#
 # Requires: curl
 # Optional: claude CLI (for automatic payload generation), jq (for pretty output + file extraction)
+#           llm CLI as alternative to claude (pip install llm)
 #
 # Output: Writes strategy files to PROJECT_DIR/distribution/
 #
